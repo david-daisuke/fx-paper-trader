@@ -1,19 +1,23 @@
+# FX Paper Trader の Docker Compose 構成定義ファイル。
+# 1つのコマンド (`docker compose up -d --build`) で、裏側の「自動売買エンジン」と表側の「監視ダッシュボード」を起動します。
 services:
+  # 1. 自動売買エンジン（5分ごとに価格取得・AI予測・仮想売買・日次レポート作成を行う常駐プロセス）
   engine:
     build:
       context: .
       dockerfile: engine/Dockerfile
     container_name: fx-engine
-    env_file: .env
+    env_file: .env                  # 口座設定・戦略パラメータを .env ファイルから読み込む
     volumes:
-      - ./data:/app/data
-      - ./reports:/app/reports
-    restart: unless-stopped
-    stop_grace_period: 30s
+      - ./data:/app/data            # SQLite DB と学習済みモデルをホスト側に永続保存（コンテナ再作成でも消えない）
+      - ./reports:/app/reports      # 生成された HTML/CSV 取引報告書をホスト側の ./reports/ に出力
+    restart: unless-stopped         # 手動停止しない限り、OS再起動後や異常終了時に自動で再起動する
+    stop_grace_period: 30s          # 停止時は現在の1サイクル（DB書き込み）が安全に終わるまで最大30秒待つ
     logging:
       driver: json-file
-      options: { max-size: "10m", max-file: "5" }
+      options: { max-size: "10m", max-file: "5" }  # ログ肥大化防止（10MB×最大5世代でローテーション）
 
+  # 2. Web監視ダッシュボード（ブラウザ http://localhost:8501 で口座残高・建玉・グラフを表示）
   dashboard:
     build:
       context: .
@@ -21,10 +25,10 @@ services:
     container_name: fx-dashboard
     env_file: .env
     ports:
-      - "8501:8501"
+      - "8501:8501"                 # ホストPCの 8501 番ポートをコンテナ内の Streamlit に接続
     volumes:
-      - ./data:/app/data
-      - ./reports:/app/reports
+      - ./data:/app/data            # エンジンが更新する同じ SQLite DB を共有して読み取る
+      - ./reports:/app/reports      # サイドバーからレポートの生成・ダウンロードを行うために共有
     depends_on:
-      - engine
+      - engine                      # engine コンテナを先に起動する
     restart: unless-stopped

@@ -1,25 +1,44 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
+<#
+.SYNOPSIS
+    生成済みの取引報告書（HTML / CSV）を GitHub Pages 公開用フォルダ（docs/）へコピーし、
+    前回から変更があるときだけ自動で git commit & git push するスクリプト。
+
+.DESCRIPTION
+    Windows タスクスケジューラ（FXPaperTraderPublishReport）から1時間ごとにバックグラウンド実行されます。
+    主な処理の流れ:
+    1. ロックファイル（logs/publish_report.lock）を排他オープンし、多重起動を防止する
+    2. reports/latest.html（無ければ最新の .html）を docs/index.html へコピーする
+    3. reports/ 内の最新 CSV を docs/latest.csv へコピーする
+    4. `git status --porcelain -- docs/` で差分を調べ、変更が無ければ何もせず終了する
+    5. 変更があれば `docs/` のみをステージング・コミットして `origin/main` へ Push する
+#>
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
-$RepoRoot  = (Resolve-Path (Join-Path $ScriptDir '..')).Path
+# スクリプト自身の場所からリポジトリのルートフォルダや各種パスを特定する
+$ScriptDir  = Split-Path -Parent $MyInvocation.MyCommand.Definition
+$RepoRoot   = (Resolve-Path (Join-Path $ScriptDir '..')).Path
 $ReportsDir = Join-Path $RepoRoot 'reports'
 $DocsDir    = Join-Path $RepoRoot 'docs'
 $LogsDir    = Join-Path $RepoRoot 'logs'
 $LogFile    = Join-Path $LogsDir 'publish_report.log'
 $LockFile   = Join-Path $LogsDir 'publish_report.lock'
 
+# ログ保存用フォルダがまだ無ければ自動作成する
 if (-not (Test-Path -LiteralPath $LogsDir)) {
     New-Item -ItemType Directory -Path $LogsDir -Force | Out-Null
 }
 
 function Get-JstNow {
+    <# PCのタイムゾーン設定に依存せず、常に正確な日本時間（JST）を取得する関数 #>
     $tz = [System.TimeZoneInfo]::FindSystemTimeZoneById('Tokyo Standard Time')
     return [System.TimeZoneInfo]::ConvertTimeFromUtc([DateTime]::UtcNow, $tz)
 }
 
 function Write-Log {
+    <# コンソール表示と同時に logs/publish_report.log へ UTF-8（BOMなし）で1行追記する関数 #>
     param(
         [Parameter(Mandatory = $true)][string]$Message,
         [string]$Level = 'INFO'
@@ -32,6 +51,11 @@ function Write-Log {
 }
 
 function Invoke-Git {
+    <#
+      PowerShell 5.1 で git コマンドを安全に呼び出すラッパー関数。
+      git push 等は正常時でも進行メッセージを標準エラー出力(stderr)に書き出すため、
+      $ErrorActionPreference = 'Stop' のままだと誤って例外扱いになる問題を防ぎ、終了コード($LASTEXITCODE)で成否を判定します。
+    #>
     param(
         [Parameter(Mandatory = $true)][string[]]$GitArgs
     )
@@ -50,7 +74,7 @@ function Invoke-Git {
     return ,$output
 }
 
-# Ensure git is available on PATH when invoked from Task Scheduler
+# タスクスケジューラ経由で起動した際に git.exe が PATH に含まれていない場合に備えて補完する
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
     $gitCmdDir = 'C:\Program Files\Git\cmd'
     if (Test-Path -LiteralPath $gitCmdDir) {
@@ -63,6 +87,8 @@ $pushedLocation = $false
 $exitCodeToReturn = 0
 
 try {
+    # --- 1. 排他ロックの取得（別プロセスが実行中なら IOException になるため安全にスキップ終了） ---
+    # OSのファイルハンドル排他（FileShare.None）を使うため、万一プロセスが強制終了してもロックが残り続けません。
     try {
         $lockStream = [System.IO.File]::Open(
             $LockFile,
@@ -89,6 +115,7 @@ try {
         throw "Reports directory does not exist: $ReportsDir"
     }
 
+    # docs/ フォルダと Jekyll 無効化用の空ファイル（.nojekyll）が無ければ作成する
     if (-not (Test-Path -LiteralPath $DocsDir)) {
         New-Item -ItemType Directory -Path $DocsDir -Force | Out-Null
     }
@@ -98,12 +125,13 @@ try {
         [System.IO.File]::WriteAllBytes($noJekyllPath, [byte[]]@())
     }
 
-    # 1. Copy latest HTML report -> docs/index.html
+    # --- 2. 最新 HTML レポートを docs/index.html へコピー ---
     $latestHtmlPath = Join-Path $ReportsDir 'latest.html'
     $htmlSource = $null
     if (Test-Path -LiteralPath $latestHtmlPath) {
         $htmlSource = $latestHtmlPath
     } else {
+        # latest.html が無い場合は reports/ 内で更新日時が一番新しい .html を選ぶ
         $newestHtml = Get-ChildItem -LiteralPath $ReportsDir -Filter '*.html' -File -ErrorAction SilentlyContinue |
             Sort-Object LastWriteTime, Name -Descending |
             Select-Object -First 1
@@ -120,7 +148,7 @@ try {
     Copy-Item -LiteralPath $htmlSource -Destination $indexDest -Force
     Write-Log "Copied HTML report: $(Split-Path -Leaf $htmlSource) -> docs/index.html"
 
-    # 2. Copy latest CSV report (if any) -> docs/latest.csv
+    # --- 3. 最新 CSV レポート（存在する場合）を docs/latest.csv へコピー ---
     $csvSource = $null
     $candidateCsvNames = @('latest.csv', 'latest_trades.csv')
     foreach ($name in $candidateCsvNames) {
@@ -147,7 +175,7 @@ try {
         Write-Log 'No CSV report found in reports/; skipping docs/latest.csv copy.'
     }
 
-    # 3. Check git diff in docs/
+    # --- 4. docs/ 配下に前回からの差分があるかチェックし、変更があるときだけ Commit & Push ---
     $statusLines = @(Invoke-Git -GitArgs @('status', '--porcelain', '--', 'docs/') | Where-Object { $_.Trim() -ne '' })
     if ($statusLines.Count -eq 0) {
         Write-Log 'No changes in docs/. Nothing to commit or push.'
@@ -162,6 +190,7 @@ try {
         } else {
             $commitTs  = (Get-JstNow).ToString('yyyy-MM-dd HH:mm')
             $commitMsg = "chore: update trading report ($commitTs JST)"
+            # `-- docs/` を指定することで、万一作業ツリーに他の変更があっても docs/ 以外は絶対にコミットしない
             $commitOut = Invoke-Git -GitArgs @('commit', '-m', $commitMsg, '--', 'docs/')
             Write-Log ("Committed changes: $commitMsg | " + ($commitOut -join ' '))
 
@@ -176,6 +205,7 @@ try {
     Write-Log "Publish failed: $errMsg" 'ERROR'
     $exitCodeToReturn = 1
 } finally {
+    # エラー発生時も含め、元のディレクトリへ戻し、ロックファイルを確実に解放・削除する
     if ($pushedLocation) {
         Pop-Location
     }

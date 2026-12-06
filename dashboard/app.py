@@ -1,4 +1,13 @@
-"""FX Paper Trader リアルタイム監視ダッシュボード (Streamlit)。"""
+"""FX Paper Trader リアルタイム監視ダッシュボード（Streamlit 製 Web アプリ）。
+
+ブラウザ（デフォルト http://localhost:8501）からアクセスすると、エンジンが更新している SQLite データベースを読み取り、
+60秒ごとの自動更新で以下の情報をリアルタイム表示します。
+- 口座状況カード（有効証拠金・確定残高・含み損益・証拠金維持率・勝率・プロフィットファクター）
+- 資産推移のインタラクティブ折れ線グラフ（Altair）
+- 現在保有中のポジション一覧と SL 状態（初期 / 建値 / トレール）
+- 通貨ペア別・戦略別の損益ランキングと最新モデルシグナル
+- サイドバーからの取引報告書（HTML / CSV）即時生成＆ダウンロード
+"""
 from __future__ import annotations
 
 import os
@@ -14,28 +23,36 @@ from database import Database
 from report_generator import collect, generate_report
 
 JST = ZoneInfo("Asia/Tokyo")
-BLUE, RED = "#257de0", "#ec4647"  # series-1 / 発散ペアの両極 (正=青, 負=赤)
+# グラフ配色: プラス（利益）は青、マイナス（損失）は赤
+BLUE, RED = "#257de0", "#ec4647"
 
+# ページタイトル・アイコン・横幅いっぱい使うワイドレイアウトを設定
 st.set_page_config(page_title="FX Paper Trader", page_icon="💹", layout="wide")
 cfg = Settings.from_env()
 
 
 def get_db() -> Database | None:
+    """DBファイルが既に作られていれば接続して返し、エンジン初回起動前でまだ無ければ `None` を返す。"""
     if not os.path.exists(cfg.db_path):
         return None
     return Database(cfg.db_path)
 
 
 def yen(v, sign=False):
+    """数値をカンマ区切りの『〇〇 円』形式へ整形する（`sign=True` なら `+/-` 符号付き）。"""
     return "-" if v is None else (f"{v:+,.0f} 円" if sign else f"{v:,.0f} 円")
 
 
+# `@st.fragment(run_every="60s")` により、ページ全体をリロードせずこの関数内の表示だけを60秒おきに自動更新する
 @st.fragment(run_every="60s")
 def live():
+    """ダッシュボードのメイン表示領域（60秒ごとに最新のDB状態を再取得して再描画）。"""
     db = get_db()
     if db is None:
         st.info(f"DB がまだありません ({cfg.db_path})。engine コンテナの起動を待っています…")
         return
+
+    # レポート生成モジュールと共通の集計関数 `collect()` を使って口座・成績データを一括取得
     d = collect(db, cfg)
     a, s = d["account"], d["stats"]
     hb = db.get_state("heartbeat")
@@ -43,6 +60,7 @@ def live():
     hb_txt = pd.Timestamp(hb).tz_convert(JST).strftime("%m/%d %H:%M:%S") if hb else "-"
     st.caption(f"最終サイクル: {hb_txt} JST ／ モデル: {model} ／ 60秒ごとに自動更新")
 
+    # --- 1. 上段・下段3列ずつの主要KPIメトリクスカード ---
     total = a["equity"] - a["initial_balance"]
     r1, r2 = st.columns(3), st.columns(3)
     r1[0].metric("有効証拠金", yen(a["equity"]), f"{total:+,.0f} 円 ({total / a['initial_balance']:+.2%})")
@@ -53,6 +71,7 @@ def live():
     r2[2].metric("PF / 最大DD", (f"{s['profit_factor']:.2f}" if s["profit_factor"] else "-")
                  + f" / {d['max_dd']:,.0f} 円")
 
+    # --- 2. 有効証拠金の推移グラフ（マウスホバーで縦ガイド線と金額ツールチップを表示） ---
     st.subheader("資産推移（有効証拠金）")
     eq = d["equity"]
     if len(eq) >= 2:
@@ -70,6 +89,7 @@ def live():
     else:
         st.caption("資産推移データが蓄積されるとグラフを表示します。")
 
+    # --- 3. 現在保有中のポジション（未決済建玉）テーブル ---
     st.subheader(f"保有ポジション（{a['open_positions']}件）")
     pos = d["positions"]
     if pos.empty:
@@ -85,6 +105,7 @@ def live():
                      column_config={k: st.column_config.NumberColumn(format="%,.0f")
                                     for k in ["評価損益", "スワップ", "証拠金"]})
 
+    # --- 4. 左カラム: 通貨ペア別損益棒グラフ＆表 ／ 右カラム: 戦略別成績＆最新AI予測シグナル ---
     left, right = st.columns([3, 2])
     with left:
         st.subheader("通貨ペア別成績")
@@ -113,6 +134,7 @@ def live():
             st.dataframe(sig.rename(columns={"pair": "ペア", "prob_up": "上昇確率", "expected_value": "EV",
                                              "source": "モデル"}), hide_index=True, use_container_width=True)
 
+    # --- 5. 直近50件の決済済み約定履歴 ---
     st.subheader("約定履歴（直近50件）")
     tr = d["trades"]
     if tr.empty:
@@ -128,6 +150,7 @@ st.title("💹 FX Paper Trader")
 st.caption("15通貨ペア自動ペーパートレード")
 live()
 
+# --- 左サイドバー: 手動レポート生成ボタンと過去レポートのダウンロード一覧 ---
 with st.sidebar:
     st.header("レポート")
     if st.button("📄 取引報告書を今すぐ生成", use_container_width=True):

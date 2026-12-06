@@ -1,6 +1,10 @@
-"""OANDA取引報告書風の HTML/CSV レポート自動生成。
+"""OANDAの取引報告書にならった静的 HTML レポートと Excel 対応 CSV を自動生成するモジュール。
 
-CLI: python report_generator.py [--prefix report] [--out DIR]
+外部の JavaScript ライブラリや画像ファイルを一切使わず、CSS とインライン SVG だけで完結する
+1枚の単体 HTML ファイル（ライト/ダークモード自動対応）を出力するため、GitHub Pages やブラウザでそのまま綺麗に閲覧できます。
+
+単体実行コマンド:
+  python report_generator.py [--prefix report] [--out DIR]
 """
 from __future__ import annotations
 
@@ -22,28 +26,35 @@ from database import Database, utcnow
 log = logging.getLogger(__name__)
 JST = ZoneInfo("Asia/Tokyo")
 
+# 約定履歴（決済済みトレード）テーブル・CSVの「内部カラム名 → 日本語見出し」対応表
 TRADE_COLS = {
     "exit_time_jst": "約定日時", "id": "取引番号", "pair": "通貨ペア", "strategy": "戦略", "side_jp": "売買",
     "units": "数量", "entry_time_jst": "新規約定日時", "entry_price": "新規約定価格", "exit_price": "決済約定価格",
     "pips": "pips", "realized_pl_jpy": "売買損益(円)", "swap_jpy": "スワップ損益(円)",
     "total_pl_jpy": "合計損益(円)", "exit_reason": "決済理由",
 }
+
+# 建玉明細（現在保有中の未決済ポジション）テーブル・CSVの「内部カラム名 → 日本語見出し」対応表
 POS_COLS = {
     "entry_time_jst": "新規約定日時", "id": "取引番号", "pair": "通貨ペア", "strategy": "戦略", "side_jp": "売買",
     "units": "数量", "entry_price": "約定価格", "current": "現在値", "sl": "SL", "tp": "TP",
     "unrealized_jpy": "評価損益(円)", "swap_jpy": "未実現スワップ(円)", "margin_jpy": "必要証拠金(円)",
 }
+
+# 内部の決済理由コードを人間が読みやすい日本語表記へ変換する辞書
 REASON_JP = {"TP": "利益確定(TP)", "SL": "損切り(SL)", "BE": "建値決済(BE)", "TRAIL": "トレール決済",
              "TIME": "時間切れ", "LOSSCUT": "ロスカット", "MANUAL": "手動"}
 
 
 def _jst(s) -> str:
+    """UTC の時刻文字列や Timestamp を日本時間（JST: YYYY/MM/DD HH:MM:SS）の文字列へ変換する。"""
     if s is None or (isinstance(s, float) and np.isnan(s)):
         return ""
     return pd.Timestamp(s).tz_convert(JST).strftime("%Y/%m/%d %H:%M:%S")
 
 
 def latest_rates_from_db(db: Database) -> dict[str, float]:
+    """DBに保存されている各通貨ペアの最新終値を取得する（レポート単体生成時に使用）。"""
     rows = db.query("""SELECT p.pair, p.close FROM prices p
                        JOIN (SELECT pair, MAX(ts) ts FROM prices GROUP BY pair) m
                        ON p.pair=m.pair AND p.ts=m.ts""")
@@ -51,6 +62,10 @@ def latest_rates_from_db(db: Database) -> dict[str, float]:
 
 
 def trade_stats(trades: pd.DataFrame) -> dict:
+    """決済済み取引 DataFrame から、勝率・プロフィットファクター・平均損益などの成績サマリを計算する。
+
+    プロフィットファクター（PF）とは「総利益 ÷ 総損失」のことで、1.0 を超えていればトータル黒字を表します。
+    """
     if trades.empty:
         return {"count": 0, "wins": 0, "losses": 0, "win_rate": 0.0, "profit_factor": None,
                 "gross_profit": 0.0, "gross_loss": 0.0, "avg_pl": 0.0, "total_pl": 0.0,
@@ -65,16 +80,18 @@ def trade_stats(trades: pd.DataFrame) -> dict:
 
 
 def max_drawdown(equity: pd.Series) -> tuple[float, float]:
+    """資産推移から「最大ドローダウン（過去の最高資産額から一時的にどれだけ落ち込んだかの最大幅と率）」を求める。"""
     if equity.empty:
         return 0.0, 0.0
-    peak = equity.cummax()
-    dd = equity - peak
+    peak = equity.cummax()  # その時点までの過去最高値
+    dd = equity - peak      # 最高値からの下落額（0以下）
     i = dd.idxmin()
     mdd = abs(float(dd.min()))
     return mdd, (mdd / float(peak[i])) if peak[i] else 0.0
 
 
 def group_stats(trades: pd.DataFrame, key: str) -> pd.DataFrame:
+    """指定したキー（`'strategy'`=戦略別 または `'pair'`=通貨ペア別）ごとに成績を集計し、利益順に並べる。"""
     if trades.empty:
         return pd.DataFrame(columns=[key, "取引回数", "勝率", "合計pips", "売買損益(円)", "スワップ(円)", "合計損益(円)"])
     g = trades.groupby(key)
@@ -86,6 +103,7 @@ def group_stats(trades: pd.DataFrame, key: str) -> pd.DataFrame:
 
 
 def collect(db: Database, settings: Settings, rates: dict[str, float] | None = None) -> dict:
+    """レポートとダッシュボードの双方で使う全データ（口座状況・成績・建玉・履歴・資産推移）をDBから一括収集する。"""
     broker = Broker(db, settings)
     rates = rates or latest_rates_from_db(db)
     acct = broker.account_summary(rates) if rates or not broker.open_positions() else None
@@ -95,6 +113,7 @@ def collect(db: Database, settings: Settings, rates: dict[str, float] | None = N
                 "initial_balance": broker.initial_balance()}
     side_jp = {"BUY": "買", "SELL": "売"}
 
+    # 決済済み取引履歴を取得し、日本語表示用の列を追加
     trades = pd.DataFrame([dict(r) for r in db.query(
         "SELECT * FROM positions WHERE status='CLOSED' ORDER BY exit_time, id")])
     if not trades.empty:
@@ -106,6 +125,7 @@ def collect(db: Database, settings: Settings, rates: dict[str, float] | None = N
     else:
         trades = pd.DataFrame(columns=list(dict.fromkeys(list(TRADE_COLS) + ["strategy", "pair"])))
 
+    # 現在保有中の建玉一覧を取得し、最新レートでの含み損益を計算
     pos_rows = []
     for p in broker.open_positions():
         cur = rates.get(p["pair"])
@@ -116,6 +136,7 @@ def collect(db: Database, settings: Settings, rates: dict[str, float] | None = N
         pos_rows.append(p)
     positions = pd.DataFrame(pos_rows) if pos_rows else pd.DataFrame(columns=list(POS_COLS))
 
+    # 資産推移（有効証拠金）の時系列データを取得
     eq = pd.DataFrame([dict(r) for r in db.query("SELECT ts, equity FROM equity_history ORDER BY ts")])
     equity = pd.Series(eq["equity"].values, index=pd.to_datetime(eq["ts"], utc=True)) if not eq.empty else pd.Series(dtype=float)
     stats = trade_stats(trades)
@@ -127,14 +148,16 @@ def collect(db: Database, settings: Settings, rates: dict[str, float] | None = N
             "settings": settings}
 
 
-# ------------------------------------------------------------------ HTML
+# ------------------------------------------------------------------ HTML 部品レンダリング
 def _yen(v, sign=False) -> str:
+    """数値を3桁カンマ区切りの円表記（`sign=True` なら `+` / `-` 符号付き）に整形する。"""
     if v is None or (isinstance(v, float) and not np.isfinite(v)):
         return "-"
     return f"{v:+,.0f}" if sign else f"{v:,.0f}"
 
 
 def _cls(v) -> str:
+    """プラスなら青色クラス `'pos'`、マイナスなら赤色クラス `'neg'` を返す。"""
     try:
         return "pos" if v > 0 else "neg" if v < 0 else ""
     except TypeError:
@@ -143,6 +166,7 @@ def _cls(v) -> str:
 
 def _table(df: pd.DataFrame, cols: dict | None = None, money: set = frozenset(), pct: set = frozenset(),
            price: set = frozenset(), yen_plain: set = frozenset()) -> str:
+    """DataFrame を XSS エスケープ済みのきれいな HTML `<table>` 文字列へ変換する。"""
     if df.empty:
         return '<p class="empty">該当なし</p>'
     cols = cols or {c: c for c in df.columns}
@@ -159,6 +183,7 @@ def _table(df: pd.DataFrame, cols: dict | None = None, money: set = frozenset(),
             elif k in pct:
                 tds.append(f'<td class="num">{v:.1%}</td>')
             elif k in price:
+                # 対円ペア（価格20以上）は小数3桁、ドルストレート等は小数5桁で表示
                 txt = "" if v is None or pd.isna(v) else (f"{v:,.3f}" if v >= 20 else f"{v:.5f}")
                 tds.append(f'<td class="num">{txt}</td>')
             elif isinstance(v, (float, np.floating)):
@@ -173,9 +198,10 @@ def _table(df: pd.DataFrame, cols: dict | None = None, money: set = frozenset(),
 
 
 def equity_svg(equity: pd.Series, w: int = 960, h: int = 240) -> str:
-    """資産推移 (単一系列の折れ線)。各点にネイティブツールチップ。"""
+    """有効証拠金の推移をインライン SVG の折れ線グラフとして描画する（マウスホバーで日時・金額を表示）。"""
     if len(equity) < 2:
         return '<p class="empty">資産推移データが不足しています</p>'
+    # データ点数が多すぎるときは最大600点に間引いて HTML ファイルサイズを軽量に保つ
     if len(equity) > 600:
         equity = equity.iloc[np.linspace(0, len(equity) - 1, 600).astype(int)]
     pl, pr, pt, pb = 96, 16, 12, 28
@@ -190,16 +216,19 @@ def equity_svg(equity: pd.Series, w: int = 960, h: int = 240) -> str:
     pts = " ".join(f"{X(t.value):.1f},{Y(v):.1f}" for t, v in equity.items())
     fmt = (lambda v: f"{v / 1e6:,.2f}M") if hi - lo >= 200_000 else (lambda v: f"{v:,.0f}")
     grid = []
+    # 横補助線と縦軸（金額）ラベル
     for i in range(5):
         v = lo + (hi - lo) * i / 4
         y = Y(v)
         grid.append(f'<line x1="{pl}" x2="{w - pr}" y1="{y:.1f}" y2="{y:.1f}" class="grid"/>'
                     f'<text x="{pl - 8}" y="{y + 4:.1f}" class="ax" text-anchor="end">{fmt(v)}</text>')
+    # 横軸（日本時間の月日・時刻）ラベル
     for i in range(5):
         t = x0 + (x1 - x0) * i / 4
         lbl = pd.Timestamp(int(t), tz="UTC").tz_convert(JST).strftime("%m/%d %H:%M")
         anchor = "start" if i == 0 else "end" if i == 4 else "middle"
         grid.append(f'<text x="{X(t):.1f}" y="{h - 8}" class="ax" text-anchor="{anchor}">{lbl}</text>')
+    # マウスを乗せたときにブラウザ標準のツールチップ（<title>）が出る透明サークルを配置
     step = max(1, len(equity) // 120)
     hits = "".join(
         f'<circle cx="{X(t.value):.1f}" cy="{Y(v):.1f}" r="8" class="hit"><title>{_jst(t)}  有効証拠金 {v:,.0f}円</title></circle>'
@@ -210,6 +239,7 @@ def equity_svg(equity: pd.Series, w: int = 960, h: int = 240) -> str:
             f'<circle cx="{X(last_t.value):.1f}" cy="{Y(last_v):.1f}" r="4" class="dot"/>{hits}</svg>')
 
 
+# 報告書デザイン用の埋め込みスタイルシート（OSのダークモード設定にも自動追随）
 CSS = """
 .viz-root{color-scheme:light;--surface-1:#fff;--surface-2:#f6f7f9;--border:#d9dce1;--text-primary:#191919;
  --text-secondary:#666;--series-1:#257de0;--pos:#1f6fc7;--neg:#c93435;--head:#0b2d4f;--head-ink:#fff}
@@ -239,6 +269,7 @@ footer{margin-top:28px;color:var(--text-secondary);font-size:11px;border-top:1px
 
 
 def render_html(d: dict) -> str:
+    """収集済みデータ辞書 `d` から完成品の単一 HTML 文字列を組み立てる。"""
     a, s, st = d["account"], d["settings"], d["stats"]
     init = a["initial_balance"]
     total_pl = a["equity"] - init
@@ -293,6 +324,10 @@ def render_html(d: dict) -> str:
 
 def generate_report(db: Database, settings: Settings, rates: dict[str, float] | None = None,
                     prefix: str = "report", out_dir: str | None = None, update_latest: bool = True) -> dict:
+    """HTML 報告書・約定履歴 CSV・建玉明細 CSV を出力し、`update_latest=True` なら `latest.*` も最新化する。
+
+    CSV は `utf-8-sig`（UTF-8 BOM付き）で出力するため、Windows 版 Excel でダブルクリックしても文字化けしません。
+    """
     out = Path(out_dir or settings.report_dir)
     out.mkdir(parents=True, exist_ok=True)
     d = collect(db, settings, rates)
@@ -305,6 +340,7 @@ def generate_report(db: Database, settings: Settings, rates: dict[str, float] | 
         paths["trades_csv"], index=False, encoding="utf-8-sig")
     d["positions"].reindex(columns=list(POS_COLS)).rename(columns=POS_COLS).to_csv(
         paths["positions_csv"], index=False, encoding="utf-8-sig")
+    # ドライラン以外の通常生成では、常に決まったファイル名（latest.html 等）で最新レポートを参照できるようコピーする
     if update_latest:
         shutil.copyfile(paths["html"], out / "latest.html")
         shutil.copyfile(paths["trades_csv"], out / "latest_trades.csv")
