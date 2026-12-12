@@ -140,6 +140,11 @@ class Settings:
 
     # --- リスク管理・日次処理・ファイルパス設定 ---
     max_spread_atr_ratio: float = 0.3       # スプレッドが ATR の30%を超える（値動きに対してコストが高すぎる）時は見送る
+    scalp_min_ev: float = 0.0               # SCALP でエントリーに必要な最小 |EV|（0なら無制限）
+    scalp_max_spread_atr_ratio: float = 0.0 # SCALP 専用のスプレッド対ATR上限（0なら max_spread_atr_ratio を使用）
+    swing_min_ev: float = 0.0               # SWING でエントリーに必要な最小 |EV|（0なら無制限）
+    swing_max_spread_atr_ratio: float = 0.0 # SWING 専用のスプレッド対ATR上限（0なら max_spread_atr_ratio を使用）
+    max_loss_per_trade_jpy: float = 0.0     # 1トレードあたりの想定SL損失上限(円)。超過時は1,000通貨単位で縮小（0なら無制限）
     losscut_level: float = 0.5              # 強制ロスカット基準の証拠金維持率（0.5 = 50%未満で全決済）
     swap_hour_jst: int = 7                  # 日次スワップポイントを付与する日本時間（毎朝7時）
     daily_report_hour_jst: int = 7          # 日次レポート（HTML/CSV）を自動生成する日本時間（毎朝7時）
@@ -186,6 +191,12 @@ class Settings:
             swing_be_trigger_atr=_env("SWING_BE_TRIGGER_ATR", 3.0, float),
             swing_trail_atr=_env("SWING_TRAIL_ATR", 3.0, float),
             swing_max_hold_days=_env("SWING_MAX_HOLD_DAYS", 5, float),
+            max_spread_atr_ratio=_env("MAX_SPREAD_ATR_RATIO", 0.3, float),
+            scalp_min_ev=_env("SCALP_MIN_EV", 0.0, float),
+            scalp_max_spread_atr_ratio=_env("SCALP_MAX_SPREAD_ATR_RATIO", 0.0, float),
+            swing_min_ev=_env("SWING_MIN_EV", 0.0, float),
+            swing_max_spread_atr_ratio=_env("SWING_MAX_SPREAD_ATR_RATIO", 0.0, float),
+            max_loss_per_trade_jpy=_env("MAX_LOSS_PER_TRADE_JPY", 0.0, float),
             losscut_level=_env("LOSSCUT_LEVEL", 0.5, float),
             swap_hour_jst=_env("SWAP_HOUR_JST", 7, int),
             daily_report_hour_jst=_env("DAILY_REPORT_HOUR_JST", 7, int),

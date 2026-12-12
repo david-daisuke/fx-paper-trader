@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 from broker_sim import DIR, Bar, Broker
-from config import STRATEGIES, Settings
+from config import STRATEGIES, Settings, quote_to_jpy
 from database import from_iso, to_iso
 
 log = logging.getLogger(__name__)
@@ -38,11 +38,15 @@ class StrategyEngine:
         """戦略名（'SCALP' または 'SWING'）に応じた利確・損切り・建値移動・最大保有時間・閾値の辞書を返す。"""
         s = self.s
         if strategy == "SCALP":
+            spr_ratio = s.scalp_max_spread_atr_ratio if s.scalp_max_spread_atr_ratio > 0 else s.max_spread_atr_ratio
             return dict(tp=s.scalp_tp_atr, sl=s.scalp_sl_atr, be=s.scalp_be_trigger_atr, trail=None,
-                        max_hold=timedelta(minutes=5 * s.scalp_max_hold_bars), thr=s.score_threshold)
+                        max_hold=timedelta(minutes=5 * s.scalp_max_hold_bars), thr=s.score_threshold,
+                        min_ev=s.scalp_min_ev, max_spr_ratio=spr_ratio)
         # SWING の確率閾値は SCALP より 0.05（5%ポイント）厳しくして精度重視にする
+        spr_ratio = s.swing_max_spread_atr_ratio if s.swing_max_spread_atr_ratio > 0 else s.max_spread_atr_ratio
         return dict(tp=s.swing_tp_atr, sl=s.swing_sl_atr, be=s.swing_be_trigger_atr, trail=s.swing_trail_atr,
-                    max_hold=timedelta(days=s.swing_max_hold_days), thr=s.score_threshold + 0.05)
+                    max_hold=timedelta(days=s.swing_max_hold_days), thr=s.score_threshold + 0.05,
+                    min_ev=s.swing_min_ev, max_spr_ratio=spr_ratio)
 
     # ------------------------------------------------------------ 保有ポジションのSL引き上げ・決済管理
     def update_stops(self, pos: dict, bar: Bar) -> dict:
@@ -162,12 +166,27 @@ class StrategyEngine:
                 A = float(row["atr"])
                 if not np.isfinite(A) or A <= 0:
                     continue
-                # スプレッド過大フィルタ
-                if self.s.pairs[pair].spread > self.s.max_spread_atr_ratio * A:
+                # スプレッド過大フィルタ（戦略別の上限比率を使用）
+                if self.s.pairs[pair].spread > p["max_spr_ratio"] * A:
+                    continue
+                # 期待値（|EV|）の下限フィルタ
+                if abs(float(row["expected_value"])) < p["min_ev"]:
                     continue
                 side = self.decide_side(strategy, row)
                 if side is None:
                     continue
+                # 1トレードあたりの想定SL損失上限（max_loss_per_trade_jpy）に応じた数量の自動調整
+                units = self.s.units
+                if self.s.max_loss_per_trade_jpy > 0:
+                    loss_per_unit = p["sl"] * A * quote_to_jpy(self.s.pairs[pair].quote, rates)
+                    if loss_per_unit > 0:
+                        max_units = int(self.s.max_loss_per_trade_jpy // loss_per_unit)
+                        # 1,000通貨単位に切り下げて上限内に収める（1,000通貨未満なら見送り）
+                        units = min(units, (max_units // 1000) * 1000)
+                        if units < 1000:
+                            log.info("SL損失上限超過で見送り %s %s (1万通貨想定損失 %.0f円)",
+                                     strategy, pair, loss_per_unit * self.s.units)
+                            continue
                 d = DIR[side]
                 mid = rates[pair]
                 entry = self.b.exec_price(pair, side, mid, opening=True)
@@ -175,7 +194,7 @@ class StrategyEngine:
                 sl, tp = entry - d * p["sl"] * A, entry + d * p["tp"] * A
                 bar_ts = row.name.to_pydatetime() if isinstance(row.name, pd.Timestamp) else now
                 pid = self.b.open_position(pair, strategy, side, mid, A, sl, tp, now, rates,
-                                           score=float(row["expected_value"]), bar_ts=bar_ts)
+                                           score=float(row["expected_value"]), units=units, bar_ts=bar_ts)
                 if pid:
                     opened.append(pid)
                     held.add(pair)

@@ -215,3 +215,25 @@ def test_market_hours():
     now = datetime(2026, 12, 2, 3, 0, tzinfo=timezone.utc)
     assert is_market_closed(now, now - timedelta(hours=2), 30)                        # 2時間前の古いデータ → クローズ扱い
     assert not is_market_closed(now, now - timedelta(minutes=10), 30)                 # 10分前の新鮮なデータ → オープン
+
+
+def test_min_ev_and_strategy_spread_filter(engine, broker, settings, rates):
+    """戦略別の最小|EV|フィルタとスプレッド対ATR比率上限が正しく機能することを確認。"""
+    settings.scalp_min_ev = 0.30
+    settings.scalp_max_spread_atr_ratio = 0.15
+    settings.swing_min_ev = 0.20
+    settings.swing_max_spread_atr_ratio = 0.20
+    # USDJPY (spr=0.002円): ATR=0.015 なら spr/ATR=0.133 (OK), |EV|=0.25 なら SCALP見送り・SWING採用
+    sc = scored([dict(pair="USDJPY", prob_up=0.70, expected_value=0.25, atr=0.015, str_diff_48=0.001)])
+    engine.generate_entries(sc, rates, T0)
+    assert [p["strategy"] for p in broker.open_positions()] == ["SWING"]
+
+
+def test_max_loss_per_trade_scales_units(engine, broker, settings, rates):
+    """1トレードの想定SL損失上限を超える高ATR時、1,000通貨単位で自動縮小されることを確認。"""
+    settings.max_loss_per_trade_jpy = 2500.0
+    # USDJPY SWING (SL=4ATR): ATR=0.15 -> 1万通貨なら SL=0.60円=6,000円損失 → 2,500円以内なら4,000通貨に縮小
+    sc = scored([dict(pair="USDJPY", prob_up=0.70, expected_value=0.50, atr=0.15, str_diff_48=0.001)])
+    engine.generate_entries(sc, rates, T0)
+    sw = [p for p in broker.open_positions() if p["strategy"] == "SWING"][0]
+    assert sw["units"] == 4000
