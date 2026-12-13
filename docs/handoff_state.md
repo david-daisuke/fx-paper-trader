@@ -1,20 +1,22 @@
-# Handoff State (STEP 0 完了)
+# Handoff State (Phase 1〜4 全フェーズ完了)
 
-- **現在フェーズ:** STEP 0 完了（設計承認待ち）。既存ライブコード（`engine/src/` 等）は未変更。
-- **完了済み成果物:**
-  - `scripts/analyze_history_cost.py`: 約定履歴CSVから実測コスト・保有時間/時間帯別損益を集計（`resolve_input_csv`, `analyze`, `main`）
-  - `data/derived/cost_profile.json`: `reports/manual_trades_20261213_081147.csv`（1,118件）の集計結果
-  - `docs/upgrade_design.md`: Phase 1〜4 の非破壊モジュール分離設計書（`research/`, `stress_test/`, `macro_feed/`, `risk_guard/`）
-- **実測コスト要点:**
-  - 全体 1,118件 `-33,106.9円`（SCALP: 1,063件 PF 0.879 `-43,845円` / SWING: 55件 PF 1.216 `+10,738円`）
-  - SCALPは15分以内決済（`-104,690円`）が赤字主因、16分以上保有は `+60,844円`
-  - BEマイナス滑り実測: EURUSD 61.1%(0.45p), AUDUSD 62.5%(1.12p), USDJPY 40.7%(0.53p), GBPJPY 33.3%(0.66p)
-- **実行コマンド:**
-  - コスト再集計: `python scripts/analyze_history_cost.py`（任意CSVは `--input <path>`）
-- **テスト・確認結果:**
-  - `scripts/analyze_history_cost.py` 正常終了（終了コード0、要約出力20行）
-  - 生CSVの直接閲覧なし、`docs/` の既存 GitHub Pages ファイル（`index.html`, `latest.csv`, `.nojekyll`）維持
-- **未解決・次のアクション:**
-  - ユーザーによる `docs/upgrade_design.md` の承認後、Phase 1（`research/` 複数年データローダー＋WF検証＋Look-aheadテスト）へ着手
-  - ホストPython 3.11に `pandas` / `pytest` / `tzdata` が未導入のため、テスト実行は Docker または専用 `.venv` を利用予定
-  - `GEMINI.md` がリポジトリ直下に未配置（必要なら配置）
+- **現在フェーズ:** STEP 0 〜 Phase 4 すべて実装・結合検証完了。既存ライブ稼働コード（`engine/src/` 等）および元データ（`data/raw/`, `約定履歴.csv`）は一切不変。
+- **実行モード安全ロック:** デフォルト `EXECUTION_MODE="FORWARD_PAPER"`。`LIVE`（実弾発注）は `LiveExecutionLockedError` でハードロック済み。
+- **完了済みモジュール一覧:**
+  - **Phase 1 (`research/`):** `data_loader.py`（5ペア 1d/4h/1h キャッシュ・`published_at` 管理）、`backtester.py`（実測コスト連動ローリングWF・Horizon Purge・自動棄却レポート `reports/phase1_wf_report.md`）
+  - **Phase 2 (`stress_test/`):** `perturber.py`（6種改ざんモード純粋関数）、`runner.py`（`data/perturbed/` 保存・劣化比較＆SVG＆モンテカルロ `reports/stress_test_report.md`）
+  - **Phase 3 (`macro_feed/`):** `store.py`（SQLite `MacroStore`・未来 `actual`/ニュース遮断）、`calendar_feed.py`、`market_macro.py`、`news_feed.py`
+  - **Phase 4 (`risk_guard/` & `scripts/run_forward.py`):**
+    - `risk_guard/schemas.py`: `GuardDecision`, `EscapeLogEntry`, `enforce_execution_mode`, `merge_decisions`
+    - `risk_guard/tier1_guard.py`: `Tier1Guard`（Pre-Event退避・Post-Eventサプライズ・スプレッド/ATR/VIXサーキットブレーカー・日次/連敗キルスイッチ）
+    - `risk_guard/tier2_llm_judge.py`: `Tier2LLMJudge`（Ollama `qwen2.5:7b` / OpenAI / Gemini / Mock `.env`切替、固定JSON検証、10秒タイムアウト＆異常時は必ず `PAUSE_NEW` Fail-Closed）
+    - `risk_guard/controller.py`: `RiskGuardController`（Tier1+Tier2優先度調停・通貨別クールダウン・方向禁止管理）
+    - `scripts/run_forward.py`: `--mode replay`（急変＋指標＋速報ニュース再生比較）＆ `--mode live-paper`（リアルタイム仮想監視）
+- **Phase 4 `--mode replay` 比較結果（`reports/phase4_forward_replay_report.md`）:**
+  - `GUARD_OFF`（通常）: 428件, 勝率 `24.1%`, PF `0.587`, `-425,421円`, **最大DD `451,170円 (2.65%)`**
+  - `GUARD_ON`（2層防御）: 341件, 勝率 `32.0%`, PF `0.801`, `-101,818円`（`+323,603円` 改善）, **最大DD `135,687円 (0.80%)`（最大DD `-315,483円` / 約70.0%削減）**
+  - 逃避発火計 **46回**（`pre_event`: 2, `post_surprise`: 2, `llm_news`: 2, `circuit_breaker`: 22, `kill_switch`: 18）、緊急退避決済 **76件**
+- **主要コマンド ＆ 最終テスト結果:**
+  - 全単体・結合テスト: `pytest -q` → **58 passed in 11.10s**（既存39＋Phase1 6＋Phase2 5＋Phase3 3＋Phase4 5、全件PASS）
+  - フォワード実行: `python scripts/run_forward.py --mode replay` / `python scripts/run_forward.py --mode live-paper --cycles 1`
+- **今後の拡張候補:** OOS 合格基準（`PF >= 1.15`）を満たす新特徴量・通貨ペア選別の探索（`research/backtester.py` ＆ `stress_test/runner.py` で即時検証可能）。
