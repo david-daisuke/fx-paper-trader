@@ -1,0 +1,79 @@
+generated_at_utc: '2026-12-13T07:41:12Z'
+execution_mode: FORWARD_PAPER
+live_execution_locked: true
+selection_status: NO_VARIANT_PASSED_STRICT_GATE
+selected_variant: V2_wick_guard
+variant_description: SLバッファ1.25倍(2.5A) ＋ 早期0バッファBE無効化 ＋ Tier 1 SMART_ESCAPE
+timeframe: 1h
+pairs:
+- USDJPY
+- EURUSD
+- AUDJPY
+- GBPJPY
+- CADJPY
+oos_metrics:
+  trades: 784
+  win_rate: 0.4209
+  profit_factor: 1.0379
+  total_pl_jpy: 73611.0
+  max_drawdown_pct: 1.285
+  price_noise_pf: 1.0666
+  combined_worst_case_pf: 1.1153
+  mc_dd_p95_pct: 2.549
+  mc_dd_p99_pct: 3.214
+strategy_spec:
+  name: LGBM_SWING_1H
+  model_type: lgbm
+  horizon: 6
+  score_threshold: 0.57
+  min_ev: 0.18
+  max_spread_atr_ratio: 0.18
+  tp_atr: 3.5
+  sl_atr: 2.0
+  be_trigger_atr: 1.5
+  trail_atr: 1.8
+  max_hold_bars: 36
+  max_positions: 5
+  max_loss_per_trade_jpy: 0.0
+  min_train_samples: 200
+  n_estimators: 100
+  seed: 42
+wick_protection:
+  sl_buffer_mult: 1.25
+  min_sl_atr: 2.5
+  disable_early_be: true
+  be_trigger_atr_override: null
+  be_lock_offset_atr: 0.0
+  trail_atr_override: 0.0
+  close_confirmed_trail: false
+  trail_activation_atr: 1.5
+  tp_atr_override: null
+risk_guard:
+  enabled: true
+  tier1:
+    pre_event_minutes: 45
+    pre_event_policy: SMART_ESCAPE
+    post_event_lookback_minutes: 60
+    surprise_sigma_threshold: 1.5
+    default_rel_sigma: 0.1
+    min_abs_sigma: 0.05
+    surprise_cooldown_minutes: 90
+    surprise_action: SMART_ESCAPE
+    spread_shock_mult: 3.0
+    range_atr_mult: 3.2
+    vix_jump_pct_threshold: 15.0
+    vix_abs_threshold: 28.0
+    breaker_cooldown_minutes: 180
+    breaker_action: SMART_ESCAPE
+    max_daily_loss_jpy: 18000.0
+    max_daily_dd_pct: 0.03
+    max_consecutive_losses: 5
+    kill_switch_cooldown_minutes: 360
+    kill_switch_action: SMART_ESCAPE
+    smart_escape_atr_threshold: 1.0
+    smart_escape_lock_atr: 0.15
+    smart_escape_trail_atr: 0.9
+  tier2:
+    provider: ollama_or_mock
+    timeout_sec: 10.0
+    fail_closed_action: PAUSE_NEW

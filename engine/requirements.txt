@@ -3,3 +3,5 @@ numpy>=1.26
 lightgbm>=4.3
 yfinance>=0.2.54
 tzdata
+PyYAML>=6.0
+requests>=2.31

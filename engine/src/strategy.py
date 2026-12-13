@@ -71,14 +71,14 @@ class StrategyEngine:
         # エントリー約定価格から最大でどれだけ含み益方向に伸びたか
         profit = (best - pos["entry_price"]) * d
 
-        # ステップ1: 建値移動（ブレイクイーブン）。含み益がトリガー幅を超えたら SL を約定価格（実質損益±0）へ移す
-        if be_moved == 0 and profit >= p["be"] * A:
+        # ステップ1: 建値移動（ブレイクイーブン）。p["be"] > 0 かつ含み益がトリガー幅を超えたら SL を約定価格へ移す
+        if p["be"] and p["be"] > 0 and be_moved == 0 and profit >= p["be"] * A:
             be_sl = pos["entry_price"]
             if (be_sl - sl) * d > 0:
                 sl, be_moved = be_sl, 1
 
         # ステップ2: トレーリングストップ（SWINGのみ）。最良価格から `trail × ATR` 戻した位置へ SL を追従させる
-        if be_moved >= 1 and p["trail"]:
+        if be_moved >= 1 and p["trail"] and p["trail"] > 0:
             cand = best - d * p["trail"] * A
             # 現在の SL より有利で、かつエントリー価格よりも利益側にある場合のみ更新する
             if (cand - sl) * d > 0 and (cand - pos["entry_price"]) * d > 0:
@@ -115,8 +115,9 @@ class StrategyEngine:
                     self.b.close_position(pos["id"], hit[0], bar.ts, hit[1], rates)
                     closed.append(pos["id"])
                     break
-                # 5分足の終値確定時刻（開始時刻 + 5分）で最大保有時間をチェック
-                bar_close_t = bar.ts + timedelta(minutes=5)
+                # ローソク足の終値確定時刻（1時間足なら +60分、5分足なら +5分）で最大保有時間をチェック
+                bar_delta = timedelta(hours=1) if self.s.yf_interval == "1h" else timedelta(minutes=5)
+                bar_close_t = bar.ts + bar_delta
                 if bar_close_t - entry_t >= p["max_hold"]:
                     self.b.close_market(pos["id"], bar.close, bar_close_t, "TIME", rates)
                     closed.append(pos["id"])
@@ -154,7 +155,11 @@ class StrategyEngine:
         opened = []
         # 買い・売り問わず期待値の絶対値（|expected_value|）が大きいチャンス順に並べる
         ranked = scored.assign(_abs_ev=scored["expected_value"].abs()).sort_values("_abs_ev", ascending=False)
-        for strategy in STRATEGIES:
+        active_strategies = [
+            st for st in STRATEGIES
+            if (st == "SCALP" and self.s.enable_scalp) or (st == "SWING" and self.s.enable_swing)
+        ]
+        for strategy in active_strategies:
             p = self.params(strategy)
             held = {x["pair"] for x in self.b.open_positions(strategy=strategy)}
             for _, row in ranked.iterrows():

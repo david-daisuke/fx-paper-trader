@@ -11,6 +11,7 @@ services:
     volumes:
       - ./data:/app/data            # SQLite DB と学習済みモデルをホスト側に永続保存（コンテナ再作成でも消えない）
       - ./reports:/app/reports      # 生成された HTML/CSV 取引報告書をホスト側の ./reports/ に出力
+      - ./configs:/app/configs:ro   # Phase 6 採用設定 (phase6_candidate.yaml) を読み取り専用でマウント
     restart: unless-stopped         # 手動停止しない限り、OS再起動後や異常終了時に自動で再起動する
     stop_grace_period: 30s          # 停止時は現在の1サイクル（DB書き込み）が安全に終わるまで最大30秒待つ
     logging:

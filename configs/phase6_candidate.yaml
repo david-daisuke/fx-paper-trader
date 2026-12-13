@@ -1,0 +1,93 @@
+generated_at_utc: '2026-12-13T07:56:19Z'
+execution_mode: FORWARD_PAPER
+live_execution_locked: true
+selection_status: PASSED_CANDIDATE
+selected_pattern: P6_D_is_pair_filter
+pattern_description: P6_C ＋ Fold別 In-Sample 動的通貨ペア選別（IS PF<1.0 & 取引>=15 を最大2ペア除外）
+timeframe: 1h
+pairs:
+- USDJPY
+- EURUSD
+- AUDJPY
+- GBPJPY
+- CADJPY
+oos_and_stress_metrics:
+  normal_trades: 449
+  normal_win_rate: 0.4655
+  normal_pf: 1.294
+  normal_pl_jpy: 362331.7
+  normal_max_dd_pct: 0.844
+  price_noise_pf: 1.2743
+  slippage_shock_pf: 1.2683
+  drop_top5_pf: 1.1353
+  combined_worst_case_pf: 1.1432
+  mc_dd_p95_pct: 1.112
+  mc_ruin_prob_pct: 0.0
+strategy_spec:
+  name: LGBM_SWING_1H
+  model_type: lgbm
+  horizon: 6
+  score_threshold: 0.57
+  min_ev: 0.18
+  max_spread_atr_ratio: 0.18
+  tp_atr: 3.5
+  sl_atr: 2.0
+  be_trigger_atr: 1.5
+  trail_atr: 1.8
+  max_hold_bars: 36
+  max_positions: 5
+  max_loss_per_trade_jpy: 0.0
+  min_train_samples: 200
+  n_estimators: 100
+  seed: 42
+wick_protection:
+  sl_buffer_mult: 1.25
+  min_sl_atr: 2.5
+  disable_early_be: true
+  be_trigger_atr_override: null
+  be_lock_offset_atr: 0.0
+  trail_atr_override: 0.0
+  close_confirmed_trail: false
+  trail_activation_atr: 1.5
+  tp_atr_override: null
+risk_guard:
+  enabled: true
+  tier1:
+    pre_event_minutes: 45
+    pre_event_policy: SMART_ESCAPE
+    post_event_lookback_minutes: 60
+    surprise_sigma_threshold: 1.5
+    default_rel_sigma: 0.1
+    min_abs_sigma: 0.05
+    surprise_cooldown_minutes: 90
+    surprise_action: SMART_ESCAPE
+    spread_shock_mult: 3.0
+    range_atr_mult: 3.2
+    vix_jump_pct_threshold: 15.0
+    vix_abs_threshold: 28.0
+    breaker_cooldown_minutes: 180
+    breaker_action: SMART_ESCAPE
+    breaker_direction_mode: ADVERSE_ONLY
+    max_daily_loss_jpy: 18000.0
+    max_daily_dd_pct: 0.03
+    max_consecutive_losses: 5
+    kill_switch_cooldown_minutes: 360
+    kill_switch_action: SMART_ESCAPE
+    smart_escape_atr_threshold: 1.0
+    smart_escape_lock_atr: 0.15
+    smart_escape_trail_atr: 0.9
+macro_regime_filter:
+  enabled: true
+  config:
+    vix_max_close: 25.0
+    vix_max_pct_change_1d: 15.0
+    yield_spread_lookback_days: 5
+    yield_spread_plunge_threshold: -0.25
+    fail_closed_on_missing_vix: true
+is_pair_selector:
+  enabled: true
+  config:
+    min_is_pf: 1.0
+    min_is_trades: 15
+    max_excluded_pairs: 2
+    min_active_pairs: 1

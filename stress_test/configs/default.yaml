@@ -1,0 +1,56 @@
+timeframe: "1h"
+is_days: 180
+oos_days: 60
+seed: 42
+strategy:
+  name: "LGBM_SWING_1H"
+  model_type: "lgbm"
+  horizon: 6
+  score_threshold: 0.57
+  min_ev: 0.18
+  max_spread_atr_ratio: 0.18
+  tp_atr: 3.5
+  sl_atr: 2.0
+  be_trigger_atr: 1.5
+  trail_atr: 1.8
+  max_hold_bars: 36
+  max_positions: 5
+
+scenarios:
+  - name: "slippage_shock"
+    modes: ["slippage_shock"]
+    spread_multiplier: 2.5
+    slippage_multiplier: 3.0
+    be_neg_slip_rate_override: 0.75
+    be_neg_slip_pips_override: 1.5
+  - name: "drop_top_wins_5pct"
+    modes: ["drop_top_wins"]
+    drop_top_pct: 0.05
+  - name: "drop_top_wins_10pct"
+    modes: ["drop_top_wins"]
+    drop_top_pct: 0.10
+  - name: "flash_crash_gap"
+    modes: ["flash_crash_gap"]
+    crash_pips_min: 150.0
+    crash_pips_max: 500.0
+    crash_count_per_pair: 2
+  - name: "price_noise"
+    modes: ["price_noise"]
+    noise_atr_k: 0.5
+  - name: "latency_delay"
+    modes: ["latency_delay"]
+    latency_bars: 2
+  - name: "combined_worst_case"
+    modes: ["slippage_shock", "flash_crash_gap", "price_noise", "latency_delay"]
+    spread_multiplier: 2.0
+    slippage_multiplier: 2.5
+    crash_pips_min: 150.0
+    crash_pips_max: 350.0
+    crash_count_per_pair: 1
+    noise_atr_k: 0.4
+    latency_bars: 1
+
+monte_carlo:
+  iterations: 1000
+  block_size: 5
+  ruin_drawdown_pct: 0.15

@@ -63,6 +63,16 @@ class Engine:
         self.synthetic = synthetic
         self.ignore_market_hours = ignore_market_hours
         self._stop = False
+        self.phase6_bridge = None
+        if self.s.phase6_mode or self.s.phase6_candidate_config:
+            from phase6_live_bridge import Phase6LiveBridge
+
+            self.phase6_bridge = Phase6LiveBridge(
+                settings=self.s, db=self.db, broker=self.broker, synthetic=self.synthetic
+            )
+            # P6_D 対象5ペア＋円換算に必要なペアのみ取得して負荷とノイズを最小化
+            needed = sorted(set(self.phase6_bridge.target_pairs) | {"USDJPY"})
+            self.pairs = [p for p in needed if p in settings.pairs]
 
     # ------------------------------------------------------------ 価格データの取得・補充
     def fetch(self, period: str) -> int:
@@ -85,20 +95,23 @@ class Engine:
         return self.extend_synthetic()
 
     def extend_synthetic(self) -> int:
-        """オフライン検証用に、DBの最終価格から滑らかにつながる新しい合成5分足を生成して追加する。"""
+        """オフライン検証用に、DBの最終価格から滑らかにつながる新しい合成ローソク足を生成して追加する。"""
         now = utcnow()
         n = 0
+        freq_min = 60 if self.s.yf_interval == "1h" else 5
+        step_sec = freq_min * 60
+        vol = 0.0020 if freq_min == 60 else 0.0006
         last_rows = {r["pair"]: r for r in self.db.query(
             "SELECT pair, MAX(ts) ts, close FROM prices GROUP BY pair")}
         seed = int(now.timestamp()) % (2 ** 31)
         if not last_rows:
-            data = md.synthetic_bars(self.pairs, n=4000, end=now, seed=seed)
+            data = md.synthetic_bars(self.pairs, n=4000, end=now, seed=seed, freq_min=freq_min, vol=vol)
         else:
             last_ts = min(from_iso(r["ts"]) for r in last_rows.values())
-            k = int((now - last_ts).total_seconds() // 300)
+            k = int((now - last_ts).total_seconds() // step_sec)
             if k <= 0:
                 return 0
-            data = md.synthetic_bars(self.pairs, n=min(k, 4000), end=now, seed=seed)
+            data = md.synthetic_bars(self.pairs, n=min(k, 4000), end=now, seed=seed, freq_min=freq_min, vol=vol)
             for p, df in data.items():
                 if p in last_rows:
                     # 既存の最終終値と新しい合成バーの始値が段差なくつながるようスケールを合わせる
@@ -118,11 +131,20 @@ class Engine:
         """起動時に一度だけ呼ばれ、口座・保有建玉の復元、初回データ取得、モデルの読込または初回学習を行う。"""
         acct = self.broker.account_summary({})  # 口座レコードの存在を保証
         opens = self.broker.open_positions()
-        log.info("状態復元: 残高 %.0f円 / 建玉 %d 件 / 最終スワップ付与日 %s", acct["balance"], len(opens),
-                 self.db.get_state("last_swap_date", "-"))
+        log.info(
+            "状態復元: mode=%s / 残高 %.0f円 / 建玉 %d 件 / 最終スワップ付与日 %s",
+            self.s.execution_mode,
+            acct["balance"],
+            len(opens),
+            self.db.get_state("last_swap_date", "-"),
+        )
         cnt = self.db.query("SELECT COUNT(*) c FROM prices")[0]["c"]
-        # DBがまだほぼ空（1000本未満）なら1か月分をまとめて取得し、2回目以降の起動なら直近5日分だけ差分取得する
-        self.fetch(self.s.yf_period if cnt < 1000 else "5d")
+        min_boot_bars = 5000 if self.phase6_bridge is not None else 1000
+        # DBがまだほぼ空なら設定期間（P6_Dでは730d）をまとめて取得し、2回目以降の起動なら直近5日分だけ差分取得する
+        self.fetch(self.s.yf_period if cnt < min_boot_bars else "5d")
+        if self.phase6_bridge is not None:
+            self.phase6_bridge.train_and_select_pairs(self.load_bars(), utcnow())
+            return
         self.scorer.load()
         if self.scorer.booster is None or self.retrain_due(utcnow()):
             self.train(self.load_bars())
@@ -153,6 +175,40 @@ class Engine:
             log.warning("価格なし: %s", missing)
         result = {"ts": to_iso(now), "closed": [], "opened": [], "swap": 0, "losscut": 0}
 
+        last_ts = max((df.index[-1].to_pydatetime() for df in bars.values() if not df.empty), default=None)
+        closed = md.is_market_closed(now, last_ts, self.s.stale_minutes)
+        market_open = self.ignore_market_hours or not closed
+        result["market_open"] = market_open
+
+        if self.phase6_bridge is not None:
+            p6_res = self.phase6_bridge.run_cycle(
+                raw_bars=bars,
+                rates=rates,
+                now_utc=now,
+                market_open=market_open,
+                retrain_needed=self.retrain_due(now),
+            )
+            result.update(p6_res)
+            acct = self.broker.record_equity(rates, now)
+            result["account"] = acct
+            self.db.set_state("heartbeat", to_iso(utcnow()))
+            log.info(
+                "Phase6サイクル完了 [mode=%s pattern=%s]: 新規 %d / 決済 %d / guard=%s(%s) / active=%s / 有効証拠金 %.0f円 / 建玉 %d",
+                p6_res["execution_mode"],
+                self.phase6_bridge.pattern_name,
+                len(result["opened"]),
+                len(result["closed"]),
+                p6_res["guard_action"],
+                p6_res["guard_trigger"],
+                ",".join(p6_res["active_pairs"]),
+                acct["equity"],
+                acct["open_positions"],
+            )
+            if self.daily_reports and self.daily_report_due(now):
+                generate_report(self.db, self.s, rates, prefix="daily")
+                self.db.set_state("last_daily_report_date", now.astimezone(JST).date().isoformat())
+            return result
+
         # 1. 既存ポジションの利確・損切り・時間切れ・SL移動
         result["closed"] = self.strategy.manage_positions(bars, rates)
         # 2. 日次スワップポイント付与（毎朝7時JST以降に1日1回）
@@ -174,10 +230,6 @@ class Engine:
                   float(r["str_diff_12"]), float(r["atr"]), r["source"]) for ts, r in scored.iterrows()])
 
         # 6. 市場オープン判定と新規エントリー発注
-        last_ts = max((df.index[-1].to_pydatetime() for df in bars.values() if not df.empty), default=None)
-        closed = md.is_market_closed(now, last_ts, self.s.stale_minutes)
-        market_open = self.ignore_market_hours or not closed
-        result["market_open"] = market_open
         if not market_open:
             log.info("市場クローズ中 (最新バー %s) → 新規発注なし", last_ts)
         result["opened"] = self.strategy.generate_entries(scored, rates, now, market_open)

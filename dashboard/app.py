@@ -57,8 +57,12 @@ def live():
     a, s = d["account"], d["stats"]
     hb = db.get_state("heartbeat")
     model = db.get_state("model_source", "-")
+    exec_mode = db.get_state("execution_mode", "FORWARD_PAPER")
+    p6_pat = db.get_state("phase6_pattern", "")
+    p6_act = db.get_state("phase6_active_pairs", "")
     hb_txt = pd.Timestamp(hb).tz_convert(JST).strftime("%m/%d %H:%M:%S") if hb else "-"
-    st.caption(f"最終サイクル: {hb_txt} JST ／ モデル: {model} ／ 60秒ごとに自動更新")
+    extra_txt = f" ／ 実行: {exec_mode} ({p6_pat} | 稼働ペア: {p6_act})" if p6_pat else f" ／ 実行: {exec_mode}"
+    st.caption(f"最終サイクル: {hb_txt} JST ／ モデル: {model}{extra_txt} ／ 60秒ごとに自動更新")
 
     # --- 1. 上段・下段3列ずつの主要KPIメトリクスカード ---
     total = a["equity"] - a["initial_balance"]

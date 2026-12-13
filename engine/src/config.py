@@ -155,15 +155,33 @@ class Settings:
     allow_synthetic: bool = False           # True の場合、yfinance 取得失敗時に合成データで動作を継続する（検証用）
     pairs: dict = field(default_factory=lambda: dict(PAIRS))
 
+    # --- Phase 6 (`P6_D_is_pair_filter`) 統合・実弾ロック設定（未指定時は従来互換） ---
+    execution_mode: str = "FORWARD_PAPER"   # 常に仮想発注 (FORWARD_PAPER)。"LIVE" は強制エラーでハードロック
+    phase6_mode: bool = False               # True のとき P6_D (1H SWING + ADVERSE_ONLY CB + マクロ + ISペア選別) で稼働
+    phase6_candidate_config: str = ""       # configs/phase6_candidate.yaml のパス
+    macro_db_path: str = ""                 # マクロ・経済指標・ニュース用 SQLite DB パス
+    enable_scalp: bool = True               # False のとき SCALP 戦略を無効化（P6_D では False）
+    enable_swing: bool = True               # SWING 戦略の有効フラグ
+
     @property
     def units(self) -> int:
         """1回の注文で売買する実際の通貨数（例: 0.10ロット × 100,000 = 10,000通貨）。"""
         return int(round(self.lot_size * self.lot_units))
 
     def __post_init__(self):
-        """インスタンス生成直後に呼ばれ、`model_path` が未指定なら DB と同じフォルダ内の `model.txt` を設定する。"""
+        """インスタンス生成直後に呼ばれ、実弾発注ロック検証とデフォルトパス補完を行う。"""
+        mode_u = str(self.execution_mode or "FORWARD_PAPER").strip().upper()
+        if mode_u == "LIVE":
+            raise PermissionError(
+                "実弾発注モード (LIVE) は安全ロックされています。EXECUTION_MODE=FORWARD_PAPER を使用してください。"
+            )
+        if mode_u not in ("FORWARD_PAPER", "REPLAY_PAPER"):
+            raise ValueError(f"未対応の EXECUTION_MODE です: {mode_u}")
+        self.execution_mode = mode_u
         if not self.model_path:
             self.model_path = str(Path(self.db_path).parent / "model.txt")
+        if not self.macro_db_path:
+            self.macro_db_path = str(Path(self.db_path).parent / "macro_live.db")
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -205,6 +223,12 @@ class Settings:
             report_dir=_env("REPORT_DIR", "/app/reports"),
             model_path=_env("MODEL_PATH", ""),
             allow_synthetic=b(_env("ALLOW_SYNTHETIC", "0")),
+            execution_mode=_env("EXECUTION_MODE", "FORWARD_PAPER"),
+            phase6_mode=b(_env("PHASE6_MODE", "0")),
+            phase6_candidate_config=_env("PHASE6_CANDIDATE_CONFIG", ""),
+            macro_db_path=_env("MACRO_DB_PATH", ""),
+            enable_scalp=b(_env("ENABLE_SCALP", "1")),
+            enable_swing=b(_env("ENABLE_SWING", "1")),
         )
 
 
