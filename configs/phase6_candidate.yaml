@@ -3,7 +3,7 @@ execution_mode: FORWARD_PAPER
 live_execution_locked: true
 selection_status: PASSED_CANDIDATE
 selected_pattern: P6_D_is_pair_filter
-pattern_description: P6_C ＋ Fold別 In-Sample 動的通貨ペア選別（IS PF<1.0 & 取引>=15 を最大2ペア除外）
+pattern_description: 'P6_C ＋ Fold別 In-Sample 動的通貨ペア選別（方針B緩和: score_threshold=0.56, min_ev=0.15, IS PF<1.0 & 取引>=12 を最大2ペア除外）'
 timeframe: 1h
 pairs:
 - USDJPY
@@ -27,8 +27,8 @@ strategy_spec:
   name: LGBM_SWING_1H
   model_type: lgbm
   horizon: 6
-  score_threshold: 0.57
-  min_ev: 0.18
+  score_threshold: 0.56
+  min_ev: 0.15
   max_spread_atr_ratio: 0.18
   tp_atr: 3.5
   sl_atr: 2.0
@@ -88,6 +88,6 @@ is_pair_selector:
   enabled: true
   config:
     min_is_pf: 1.0
-    min_is_trades: 15
+    min_is_trades: 12
     max_excluded_pairs: 2
     min_active_pairs: 1
