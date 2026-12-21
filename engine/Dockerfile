@@ -23,18 +23,7 @@ RUN mkdir -p /app/data /app/reports
 VOLUME ["/app/data", "/app/reports"]
 
 # ヘルスチェック: DB 内の heartbeat（最終サイクル完了時刻）が「実行間隔×3 + 120秒」以内なら正常稼働と判定
-# （Windows Docker バインドマウント上の SQLite WAL ロック競合を回避するため、読み取り専用接続へフォールバック）
-HEALTHCHECK --interval=60s --timeout=10s --start-period=600s --retries=3 CMD python -c "\
-import os,sqlite3,datetime as d;\
-p=os.environ.get('DB_PATH','/app/data/fx.db');\
-try:\
- c=sqlite3.connect(p,timeout=5);\
- v=c.execute(\"select value from state where key='heartbeat'\").fetchone()[0];\
-except sqlite3.OperationalError:\
- c=sqlite3.connect(f'file:{p}?mode=ro&immutable=1',uri=True);\
- v=c.execute(\"select value from state where key='heartbeat'\").fetchone()[0];\
-age=(d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(v)).total_seconds();\
-exit(0 if age < 3*int(os.environ.get('POLL_INTERVAL_SEC','300'))+120 else 1)"
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 CMD ["python", "healthcheck.py"]
 
 # コンテナ起動時にメインの常駐ループを開始
 CMD ["python", "main.py"]
