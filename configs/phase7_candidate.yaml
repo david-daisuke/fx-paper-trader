@@ -1,0 +1,100 @@
+generated_at_utc: 2026-12-28 07:38 UTC
+execution_mode: FORWARD_PAPER
+live_execution_locked: true
+selection_status: PASSED_CANDIDATE
+selected_pattern: Z2_win_session_meta_is
+timeframe: 1h
+pairs:
+- USDJPY
+- EURUSD
+- EURJPY
+- AUDUSD
+- AUDJPY
+- GBPUSD
+- EURGBP
+- GBPJPY
+- NZDJPY
+- NZDUSD
+oos_and_stress_metrics:
+  normal_trades: 1124
+  weekly_trades: 9.55
+  zero_folds: 0
+  total_folds: 28
+  buy_pct: 62.4
+  normal_win_rate: 0.4893
+  normal_pf: 1.1679
+  normal_pl_jpy: 358921.41
+  normal_max_dd_pct: 0.708
+  price_noise_pf: 1.0
+  slippage_shock_pf: 1.0542
+  drop_top5_pf: 1.0081
+  combined_worst_case_pf: 1.0715
+  mc_dd_p95_pct: 1.515
+  mc_ruin_prob_pct: 0.0
+hybrid_config:
+  name: Z2_win_session_meta_is
+  primary_mode: session_flow_1h
+  sl_atr: 2.5
+  tp_atr: 3.5
+  max_hold_bars: 18
+  max_positions: 6
+  max_spread_atr_ratio: 0.18
+  mr_bb_z: 2.0
+  mr_rsi_low: 30.0
+  mr_rsi_high: 70.0
+  mr_adx_max: 30.0
+  session_windows:
+  - london
+  donchian_window: 20
+  adx_min_breakout: 18.0
+  pullback_z_thresh: 0.8
+  pullback_rsi_low: 42.0
+  pullback_rsi_high: 58.0
+  enable_breakout: true
+  enable_pullback: true
+  use_meta_labeling: true
+  z_score_threshold: 0.0
+  min_meta_samples: 60
+  n_estimators: 80
+  seed: 42
+  use_is_pair_selector: true
+  is_min_pf: 1.0
+  is_min_trades: 8
+  is_max_excluded: 3
+  is_min_active: 4
+  guard_enabled: true
+  use_macro_regime: true
+risk_guard:
+  enabled: true
+  tier1:
+    pre_event_minutes: 45
+    pre_event_policy: SMART_ESCAPE
+    post_event_lookback_minutes: 60
+    surprise_sigma_threshold: 1.5
+    default_rel_sigma: 0.1
+    min_abs_sigma: 0.05
+    surprise_cooldown_minutes: 90
+    surprise_action: SMART_ESCAPE
+    spread_shock_mult: 3.0
+    range_atr_mult: 3.2
+    vix_jump_pct_threshold: 15.0
+    vix_abs_threshold: 28.0
+    breaker_cooldown_minutes: 180
+    breaker_action: SMART_ESCAPE
+    breaker_direction_mode: ADVERSE_ONLY
+    max_daily_loss_jpy: 18000.0
+    max_daily_dd_pct: 0.03
+    max_consecutive_losses: 5
+    kill_switch_cooldown_minutes: 360
+    kill_switch_action: SMART_ESCAPE
+    smart_escape_atr_threshold: 1.0
+    smart_escape_lock_atr: 0.15
+    smart_escape_trail_atr: 0.9
+macro_regime_filter:
+  enabled: true
+  config:
+    vix_max_close: 25.0
+    vix_max_pct_change_1d: 15.0
+    yield_spread_lookback_days: 5
+    yield_spread_plunge_threshold: -0.25
+    fail_closed_on_missing_vix: true

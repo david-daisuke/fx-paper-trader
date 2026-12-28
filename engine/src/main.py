@@ -64,7 +64,15 @@ class Engine:
         self.ignore_market_hours = ignore_market_hours
         self._stop = False
         self.phase6_bridge = None
-        if self.s.phase6_mode or self.s.phase6_candidate_config:
+        if self.s.phase7_mode or self.s.phase7_candidate_config:
+            from phase7_live_bridge import Phase7LiveBridge
+
+            self.phase6_bridge = Phase7LiveBridge(
+                settings=self.s, db=self.db, broker=self.broker, synthetic=self.synthetic
+            )
+            needed = sorted(set(self.phase6_bridge.target_pairs) | {"USDJPY"})
+            self.pairs = [p for p in needed if p in settings.pairs]
+        elif self.s.phase6_mode or self.s.phase6_candidate_config:
             from phase6_live_bridge import Phase6LiveBridge
 
             self.phase6_bridge = Phase6LiveBridge(

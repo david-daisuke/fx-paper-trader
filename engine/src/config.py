@@ -155,10 +155,12 @@ class Settings:
     allow_synthetic: bool = False           # True の場合、yfinance 取得失敗時に合成データで動作を継続する（検証用）
     pairs: dict = field(default_factory=lambda: dict(PAIRS))
 
-    # --- Phase 6 (`P6_D_is_pair_filter`) 統合・実弾ロック設定（未指定時は従来互換） ---
+    # --- Phase 6 / Phase 7 統合・実弾ロック設定（未指定時は従来互換） ---
     execution_mode: str = "FORWARD_PAPER"   # 常に仮想発注 (FORWARD_PAPER)。"LIVE" は強制エラーでハードロック
     phase6_mode: bool = False               # True のとき P6_D (1H SWING + ADVERSE_ONLY CB + マクロ + ISペア選別) で稼働
     phase6_candidate_config: str = ""       # configs/phase6_candidate.yaml のパス
+    phase7_mode: bool = False               # True のとき Z2_win_session_meta_is (ロンドン初動窓 + トリプルバリア・メタML + Zスコア) で稼働
+    phase7_candidate_config: str = ""       # configs/phase7_candidate.yaml のパス
     macro_db_path: str = ""                 # マクロ・経済指標・ニュース用 SQLite DB パス
     enable_scalp: bool = True               # False のとき SCALP 戦略を無効化（P6_D では False）
     enable_swing: bool = True               # SWING 戦略の有効フラグ
@@ -226,6 +228,8 @@ class Settings:
             execution_mode=_env("EXECUTION_MODE", "FORWARD_PAPER"),
             phase6_mode=b(_env("PHASE6_MODE", "0")),
             phase6_candidate_config=_env("PHASE6_CANDIDATE_CONFIG", ""),
+            phase7_mode=b(_env("PHASE7_MODE", "0")),
+            phase7_candidate_config=_env("PHASE7_CANDIDATE_CONFIG", ""),
             macro_db_path=_env("MACRO_DB_PATH", ""),
             enable_scalp=b(_env("ENABLE_SCALP", "1")),
             enable_swing=b(_env("ENABLE_SWING", "1")),
