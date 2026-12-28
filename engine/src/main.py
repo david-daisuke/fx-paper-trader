@@ -147,12 +147,17 @@ class Engine:
             self.db.get_state("last_swap_date", "-"),
         )
         cnt = self.db.query("SELECT COUNT(*) c FROM prices")[0]["c"]
-        min_boot_bars = 5000 if self.phase6_bridge is not None else 1000
-        # DBがまだほぼ空なら設定期間（P6_Dでは730d）をまとめて取得し、2回目以降の起動なら直近5日分だけ差分取得する
-        self.fetch(self.s.yf_period if cnt < min_boot_bars else "5d")
         if self.phase6_bridge is not None:
+            pair_counts = {
+                r["pair"]: int(r["c"])
+                for r in self.db.query("SELECT pair, COUNT(*) c FROM prices GROUP BY pair")
+            }
+            missing_history = any(pair_counts.get(p, 0) < 1000 for p in self.pairs)
+            self.fetch(self.s.yf_period if (cnt < 5000 or missing_history) else "5d")
             self.phase6_bridge.train_and_select_pairs(self.load_bars(), utcnow())
             return
+        # DBがまだほぼ空なら設定期間をまとめて取得し、2回目以降の起動なら直近5日分だけ差分取得する
+        self.fetch(self.s.yf_period if cnt < 1000 else "5d")
         self.scorer.load()
         if self.scorer.booster is None or self.retrain_due(utcnow()):
             self.train(self.load_bars())
